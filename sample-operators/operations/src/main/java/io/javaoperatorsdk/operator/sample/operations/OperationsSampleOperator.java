@@ -25,6 +25,7 @@ import java.util.Map;
 
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.handler.ContextHandler;
+import org.eclipse.jetty.server.handler.ContextHandlerCollection;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -83,7 +84,8 @@ public class OperationsSampleOperator {
         configLoader.applyControllerConfigs(OperationsReconciler2.NAME));
     var health = new ContextHandler(new HealthHandler(operator), "/health");
     Server server = new Server(8080);
-    server.setHandler(health);
+    var liveness = new ContextHandler(new LivenessHandler(operator), "/health/live");
+    server.setHandler(new ContextHandlerCollection(health, liveness));
     server.start();
     log.info("Health probe server started on port 8080");
 

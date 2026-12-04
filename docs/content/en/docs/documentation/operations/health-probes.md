@@ -40,21 +40,31 @@ An informer whose watch is open but delivers nothing (for example, when the API 
 to serves reads from a stale watch cache) still reports `hasSynced()` and `isRunning()`, so its status stays
 healthy. `InformerHealthIndicator.getLastSyncResourceVersion()` exposes the resource version of the last
 event, bookmark or list the informer processed, and returns `null` before the first list. Since events and
-bookmarks keep moving this value, a probe can remember it per informer and report the informer unhealthy
-once it has not changed for longer than a timeout of your choosing:
+bookmarks keep moving this value, an informer whose resource version stands still for too long is stale.
+
+[`InformerResourceVersionHealthCheck`](https://github.com/java-operator-sdk/java-operator-sdk/blob/main/operator-framework-core/src/main/java/io/javaoperatorsdk/operator/health/InformerResourceVersionHealthCheck.java)
+implements this check. It remembers the resource version of every informer of the registered controllers
+and reports those that are running and synced, but whose resource version has not changed within a timeout:
 
 ```java
-operator.getRuntimeInfo().getRegisteredControllers().forEach(controller ->
-    controller.getControllerHealthInfo().informerEventSourceHealthIndicators()
-        .forEach((eventSourceName, eventSource) ->
-            eventSource.informerHealthIndicators().forEach((namespace, informer) -> {
-              String resourceVersion = informer.getLastSyncResourceVersion();
-              // compare with the value seen by the previous check
-            })));
+var informerHealthCheck = new InformerResourceVersionHealthCheck(operator.getRuntimeInfo());
+
+// called periodically, typically from the handler of a liveness probe
+List<StaleInformer> staleInformers = informerHealthCheck.staleInformers();
+if (!staleInformers.isEmpty()) {
+  // respond with an error, each StaleInformer tells the controller, event source and namespace
+}
 ```
 
-The API server makes no guarantees about how often it sends bookmarks, so set a conservative timeout
-(several minutes) to avoid restarting an operator that is simply watching a quiet cluster.
+The check is stateful: create a single instance and call it periodically, since each call compares the
+resource versions with the ones seen by the previous calls. An informer can be reported as stale at the
+earliest one timeout after the first call that saw it. Restarting the operator is the remedy for a stale
+informer, so back a **liveness** probe with this check rather than a readiness probe.
+
+The timeout defaults to 15 minutes and can be passed to the constructor. An informer re-establishes its watch
+at most every 10 minutes, and the API server sends a bookmark before closing the watch, so the resource
+version moves at least that often even on a quiet cluster. Keep the timeout above that interval, to avoid
+restarting an operator whose informers are fine.
 
 ## Setting Up a Probe Endpoint
 
@@ -82,7 +92,7 @@ Where `HealthHandler` extends `org.eclipse.jetty.server.Handler.Abstract` and ch
 
 See the
 [`operations` sample operator](https://github.com/java-operator-sdk/java-operator-sdk/tree/main/sample-operators/operations)
-for a complete working example.
+for a complete working example, including a liveness endpoint backed by `InformerResourceVersionHealthCheck`.
 
 ## Kubernetes Deployment Configuration
 

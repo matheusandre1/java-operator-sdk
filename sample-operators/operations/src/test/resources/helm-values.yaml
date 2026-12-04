@@ -40,4 +40,7 @@ probes:
   readiness:
     enabled: true
     path: /health
+  liveness:
+    enabled: true
+    path: /health/live
 
